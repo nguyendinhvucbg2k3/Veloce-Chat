@@ -26,7 +26,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "assets/stickers/*"
+      "assets/stickers/*",
+      "WebView2Loader.dll"
     ],
     "windows": {
       "nsis": {
