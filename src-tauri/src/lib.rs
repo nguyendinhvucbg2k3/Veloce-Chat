@@ -19,12 +19,13 @@ use webview_manager::{
 };
 
 #[tauri::command]
-fn get_snapshot(state: tauri::State<AppState>) -> SyncSnapshot {
+async fn get_snapshot(app: AppHandle) -> SyncSnapshot {
+    let state = app.state::<AppState>();
     state.snapshot()
 }
 
 #[tauri::command]
-fn switch_account(app: AppHandle, account_id: String) -> Result<(), String> {
+async fn switch_account(app: AppHandle, account_id: String) -> Result<(), String> {
     let account = {
         let state = app.state::<AppState>();
         let mut s = state.settings.lock().unwrap();
@@ -44,13 +45,14 @@ fn switch_account(app: AppHandle, account_id: String) -> Result<(), String> {
         found
     };
 
-    ensure_and_show_account(&app, &account)?;
+    // Broadcast active highlight immediately so UI feels instant
     broadcast_sync(&app);
+    ensure_and_show_account(&app, &account)?;
     Ok(())
 }
 
 #[tauri::command]
-fn set_ui_state(
+async fn set_ui_state(
     app: AppHandle,
     sticker_drawer_open: Option<bool>,
     overlay_mode: Option<String>,
@@ -74,7 +76,7 @@ fn set_ui_state(
 }
 
 #[tauri::command]
-fn add_account(
+async fn add_account(
     app: AppHandle,
     name: String,
     platform: PlatformKind,
@@ -109,13 +111,13 @@ fn add_account(
         ui.toast = Some(format!("Đã thêm \"{}\" (phiên cô lập riêng)", new_account.name));
     }
 
-    ensure_and_show_account(&app, &new_account)?;
     broadcast_sync(&app);
+    ensure_and_show_account(&app, &new_account)?;
     Ok(())
 }
 
 #[tauri::command]
-fn update_account(
+async fn update_account(
     app: AppHandle,
     account_id: String,
     name: String,
@@ -141,7 +143,7 @@ fn update_account(
 }
 
 #[tauri::command]
-fn delete_account(app: AppHandle, account_id: String, clear_session: bool) -> Result<(), String> {
+async fn delete_account(app: AppHandle, account_id: String, clear_session: bool) -> Result<(), String> {
     remove_account_webview(&app, &account_id, clear_session);
 
     let next_account = {
@@ -167,7 +169,7 @@ fn delete_account(app: AppHandle, account_id: String, clear_session: bool) -> Re
 }
 
 #[tauri::command]
-fn reload_account(app: AppHandle, account_id: String) -> Result<(), String> {
+async fn reload_account(app: AppHandle, account_id: String) -> Result<(), String> {
     let lbl = webview_label(&account_id);
     if let Some(wv) = app.get_webview(&lbl) {
         wv.eval("window.location.reload()")
@@ -177,7 +179,7 @@ fn reload_account(app: AppHandle, account_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
+async fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
     let normalized = if theme == "light" { "light" } else { "dark" }.to_string();
     {
         let state = app.state::<AppState>();
@@ -192,7 +194,7 @@ fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn update_preferences(
+async fn update_preferences(
     app: AppHandle,
     global_mute: bool,
     minimize_to_tray: bool,
@@ -211,7 +213,7 @@ fn update_preferences(
 }
 
 #[tauri::command]
-fn set_pin(app: AppHandle, new_pin: String) -> Result<(), String> {
+async fn set_pin(app: AppHandle, new_pin: String) -> Result<(), String> {
     let trimmed = new_pin.trim();
     if trimmed.len() < 4 {
         return Err("Mã PIN / mật khẩu phải từ 4 ký tự trở lên".into());
@@ -229,7 +231,7 @@ fn set_pin(app: AppHandle, new_pin: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn remove_pin(app: AppHandle, current_pin: String) -> Result<(), String> {
+async fn remove_pin(app: AppHandle, current_pin: String) -> Result<(), String> {
     {
         let state = app.state::<AppState>();
         let mut s = state.settings.lock().unwrap();
@@ -247,7 +249,7 @@ fn remove_pin(app: AppHandle, current_pin: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn verify_pin(app: AppHandle, pin: String) -> bool {
+async fn verify_pin(app: AppHandle, pin: String) -> bool {
     let state = app.state::<AppState>();
     let ok = {
         let s = state.settings.lock().unwrap();
@@ -278,12 +280,12 @@ fn verify_pin(app: AppHandle, pin: String) -> bool {
 }
 
 #[tauri::command]
-fn copy_sticker(app: AppHandle, filename: String) -> Result<(), String> {
+async fn copy_sticker(app: AppHandle, filename: String) -> Result<(), String> {
     stickers::copy_sticker_to_clipboard(&app, &filename)
 }
 
 #[tauri::command]
-fn quit_app(app: AppHandle) {
+async fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 

@@ -1,7 +1,7 @@
 use crate::models::{AccountConfig, AppSettings, PublicAppSettings, UnreadPayload};
 use crate::theme_inject::build_injection_script;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl};
@@ -45,6 +45,7 @@ pub struct AppState {
     pub ui: Mutex<UiState>,
     pub unread_counts: Mutex<HashMap<String, u32>>,
     pub created_webviews: Mutex<Vec<String>>,
+    pub creating_webviews: Mutex<HashSet<String>>,
 }
 
 impl AppState {
@@ -58,6 +59,7 @@ impl AppState {
             ui: Mutex::new(ui),
             unread_counts: Mutex::new(HashMap::new()),
             created_webviews: Mutex::new(Vec::new()),
+            creating_webviews: Mutex::new(HashSet::new()),
         }
     }
 
@@ -209,6 +211,31 @@ pub fn ensure_and_show_account(app: &AppHandle, account: &AccountConfig) -> Resu
         return Ok(());
     }
 
+    // Prevent duplicate concurrent WebView creation if user clicks rapidly
+    {
+        let mut creating = state.creating_webviews.lock().unwrap();
+        if !creating.insert(label.clone()) {
+            return Ok(());
+        }
+    }
+
+    let result = create_account_webview(app, account, &label, &theme);
+
+    {
+        let mut creating = state.creating_webviews.lock().unwrap();
+        creating.remove(&label);
+    }
+
+    result
+}
+
+fn create_account_webview(
+    app: &AppHandle,
+    account: &AccountConfig,
+    label: &str,
+    theme: &str,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
     let main_window = app
         .get_window("main")
         .ok_or_else(|| "Không tìm thấy cửa sổ chính".to_string())?;
@@ -237,65 +264,70 @@ pub fn ensure_and_show_account(app: &AppHandle, account: &AccountConfig) -> Resu
     fs::create_dir_all(&profile_dir)
         .map_err(|e| format!("Không tạo được thư mục profile cô lập: {e}"))?;
 
-    let init_script = build_injection_script(&theme, &account.platform, account.theme_inject);
+    let init_script = build_injection_script(theme, &account.platform, account.theme_inject);
     let app_handle_for_title = app.clone();
     let account_id_for_title = account.id.clone();
     let account_name_for_title = account.name.clone();
 
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
+    let builder = WebviewBuilder::new(label, WebviewUrl::External(parsed_url))
         .data_directory(profile_dir)
         .user_agent(DESKTOP_USER_AGENT)
         .initialization_script(&init_script)
         .on_document_title_changed(move |_webview, title| {
             let new_count = parse_unread_from_title(&title);
-            let state = app_handle_for_title.state::<AppState>();
+            let app_clone = app_handle_for_title.clone();
+            let acc_id = account_id_for_title.clone();
+            let acc_name = account_name_for_title.clone();
 
-            let prev_count = {
-                let mut map = state.unread_counts.lock().unwrap();
-                let prev = *map.get(&account_id_for_title).unwrap_or(&0);
-                map.insert(account_id_for_title.clone(), new_count);
-                prev
-            };
+            tauri::async_runtime::spawn(async move {
+                let state = app_clone.state::<AppState>();
+                let prev_count = {
+                    let mut map = state.unread_counts.lock().unwrap();
+                    let prev = *map.get(&acc_id).unwrap_or(&0);
+                    map.insert(acc_id.clone(), new_count);
+                    prev
+                };
 
-            if new_count != prev_count {
-                let _ = app_handle_for_title.emit(
-                    "account-unread",
-                    UnreadPayload {
-                        account_id: account_id_for_title.clone(),
-                        unread: new_count,
-                    },
-                );
-                broadcast_sync(&app_handle_for_title);
+                if new_count != prev_count {
+                    let _ = app_clone.emit(
+                        "account-unread",
+                        UnreadPayload {
+                            account_id: acc_id.clone(),
+                            unread: new_count,
+                        },
+                    );
+                    broadcast_sync(&app_clone);
 
-                if new_count > prev_count {
-                    let (global_mute, acct_muted) = {
-                        let s = state.settings.lock().unwrap();
-                        let a_muted = s
-                            .accounts
-                            .iter()
-                            .find(|a| a.id == account_id_for_title)
-                            .map(|a| a.muted)
-                            .unwrap_or(false);
-                        (s.global_mute, a_muted)
-                    };
+                    if new_count > prev_count {
+                        let (global_mute, acct_muted) = {
+                            let s = state.settings.lock().unwrap();
+                            let a_muted = s
+                                .accounts
+                                .iter()
+                                .find(|a| a.id == acc_id)
+                                .map(|a| a.muted)
+                                .unwrap_or(false);
+                            (s.global_mute, a_muted)
+                        };
 
-                    if !global_mute && !acct_muted {
-                        let _ = app_handle_for_title
-                            .notification()
-                            .builder()
-                            .title(format!("Veloce Chat • {}", account_name_for_title))
-                            .body(format!("Bạn có {} tin nhắn chưa đọc", new_count))
-                            .show();
+                        if !global_mute && !acct_muted {
+                            let _ = app_clone
+                                .notification()
+                                .builder()
+                                .title(format!("Veloce Chat • {}", acc_name))
+                                .body(format!("Bạn có {} tin nhắn chưa đọc", new_count))
+                                .show();
+                        }
                     }
                 }
-            }
+            });
         });
 
     let _child_wv = main_window
         .add_child(builder, pos, size)
         .map_err(|e| format!("Không thể khởi tạo WebView cho {}: {e}", account.name))?;
 
-    state.created_webviews.lock().unwrap().push(label);
+    state.created_webviews.lock().unwrap().push(label.to_string());
     sync_all_layout(app);
     Ok(())
 }
