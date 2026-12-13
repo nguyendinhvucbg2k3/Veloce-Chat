@@ -337,3 +337,18 @@ pub fn remove_account_webview(app: &AppHandle, account_id: &str, clear_data: boo
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unread_counts_across_all_platforms() {
+        assert_eq!(parse_unread_from_title("(3) Messenger"), 3);
+        assert_eq!(parse_unread_from_title("(12) Zalo"), 12);
+        assert_eq!(parse_unread_from_title("(1) Chats • Instagram"), 1);
+        assert_eq!(parse_unread_from_title("(99+) Telegram"), 99);
+        assert_eq!(parse_unread_from_title("Messenger"), 0);
+        assert_eq!(parse_unread_from_title(""), 0);
+    }
+}

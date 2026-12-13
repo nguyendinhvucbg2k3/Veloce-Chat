@@ -46,3 +46,17 @@ pub fn hash_pin(pin: &str) -> String {
 pub fn verify_pin(pin: &str, stored_hash: &str) -> bool {
     hash_pin(pin) == stored_hash
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_hash_and_verify_works() {
+        let h = hash_pin("2026");
+        assert!(verify_pin("2026", &h));
+        assert!(verify_pin(" 2026 ", &h));
+        assert!(!verify_pin("0000", &h));
+        assert_ne!(h, "2026");
+    }
+}
