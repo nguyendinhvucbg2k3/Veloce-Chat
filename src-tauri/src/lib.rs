@@ -10,12 +10,14 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     window::{Color, WindowBuilder},
-    AppHandle, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl, WindowEvent,
+    AppHandle, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
+use url::Url;
 use webview_manager::{
     apply_theme_to_all_webviews, broadcast_sync, ensure_and_show_account, remove_account_webview,
-    sync_all_layout, webview_label, AppState, SyncSnapshot, DRAWER_WIDTH, SIDEBAR_WIDTH,
-    TITLEBAR_HEIGHT,
+    sync_all_layout, webview_label, AppState, PopupRequest, SyncSnapshot, DRAWER_WIDTH,
+    SIDEBAR_WIDTH, TITLEBAR_HEIGHT,
 };
 
 #[tauri::command]
@@ -285,6 +287,121 @@ async fn copy_sticker(app: AppHandle, filename: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn open_in_default_browser(app: AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Chỉ hỗ trợ mở đường dẫn HTTP/HTTPS hợp lệ".into());
+    }
+
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| format!("Không mở được trình duyệt mặc định: {e}"))?;
+    }
+
+    {
+        let state = app.state::<AppState>();
+        let mut ui = state.ui.lock().unwrap();
+        ui.pending_popup = None;
+        if ui.overlay_mode == "popup" {
+            ui.overlay_mode = "none".into();
+        }
+    }
+    sync_all_layout(&app);
+    broadcast_sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_in_app_popup(
+    app: AppHandle,
+    account_id: String,
+    url: String,
+) -> Result<(), String> {
+    let parsed_url =
+        Url::parse(url.trim()).map_err(|e| format!("URL đăng nhập không hợp lệ: {e}"))?;
+
+    let profile_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Không lấy được app_data_dir: {e}"))?
+        .join("profiles")
+        .join(&account_id);
+    std::fs::create_dir_all(&profile_dir)
+        .map_err(|e| format!("Không tạo được thư mục profile: {e}"))?;
+
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let win_label = format!("login-popup-{ts}");
+
+    WebviewWindowBuilder::new(&app, win_label, WebviewUrl::External(parsed_url))
+        .title("Đăng nhập tài khoản — Veloce Chat")
+        .inner_size(520.0, 700.0)
+        .center()
+        .data_directory(profile_dir)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
+        .build()
+        .map_err(|e| format!("Không mở được cửa sổ đăng nhập: {e}"))?;
+
+    {
+        let state = app.state::<AppState>();
+        let mut ui = state.ui.lock().unwrap();
+        ui.pending_popup = None;
+        if ui.overlay_mode == "popup" {
+            ui.overlay_mode = "none".into();
+        }
+    }
+    sync_all_layout(&app);
+    broadcast_sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn request_account_browser_popup(app: AppHandle, account_id: String) -> Result<(), String> {
+    let acc = {
+        let state = app.state::<AppState>();
+        let s = state.settings.lock().unwrap();
+        s.accounts
+            .iter()
+            .find(|a| a.id == account_id)
+            .cloned()
+            .ok_or_else(|| "Không tìm thấy tài khoản".to_string())?
+    };
+
+    {
+        let state = app.state::<AppState>();
+        let mut ui = state.ui.lock().unwrap();
+        ui.pending_popup = Some(PopupRequest {
+            account_id: acc.id,
+            account_name: acc.name,
+            url: acc.url,
+        });
+        ui.overlay_mode = "popup".into();
+    }
+    sync_all_layout(&app);
+    broadcast_sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn dismiss_popup(app: AppHandle) {
+    {
+        let state = app.state::<AppState>();
+        let mut ui = state.ui.lock().unwrap();
+        ui.pending_popup = None;
+        if ui.overlay_mode == "popup" {
+            ui.overlay_mode = "none".into();
+        }
+    }
+    sync_all_layout(&app);
+    broadcast_sync(&app);
+}
+
+#[tauri::command]
 async fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -464,6 +581,10 @@ pub fn run() {
             remove_pin,
             verify_pin,
             copy_sticker,
+            open_in_default_browser,
+            open_in_app_popup,
+            request_account_browser_popup,
+            dismiss_popup,
             quit_app,
         ])
         .run(tauri::generate_context!())

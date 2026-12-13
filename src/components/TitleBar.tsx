@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Bell,
   BellOff,
+  ExternalLink,
   Lock,
   Minus,
   Moon,
@@ -25,6 +26,7 @@ interface Props {
   onToggleMute: () => void;
   onToggleStickerDrawer: () => void;
   onReloadActive: () => void;
+  onOpenBrowserPopup: () => void;
   onLockApp: () => void;
 }
 
@@ -38,6 +40,7 @@ export const TitleBar: React.FC<Props> = ({
   onToggleMute,
   onToggleStickerDrawer,
   onReloadActive,
+  onOpenBrowserPopup,
   onLockApp,
 }) => {
   const appWindow = getCurrentWindow();
@@ -98,6 +101,13 @@ export const TitleBar: React.FC<Props> = ({
               className="p-1 rounded-full hover:bg-veloce-ocean/20 text-veloce-slate hover:text-veloce-aero transition-colors"
             >
               <RefreshCw size={12} />
+            </button>
+            <button
+              onClick={onOpenBrowserPopup}
+              title="Mở popup đăng nhập / Mở bằng trình duyệt mặc định"
+              className="p-1 rounded-full hover:bg-veloce-ocean/20 text-veloce-slate hover:text-veloce-aero transition-colors"
+            >
+              <ExternalLink size={12} />
             </button>
           </div>
         )}

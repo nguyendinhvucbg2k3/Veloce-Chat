@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { AccountRail } from "./components/AccountRail";
 import { AddAccountModal } from "./components/AddAccountModal";
 import { LockScreen } from "./components/LockScreen";
+import { PopupAuthModal, PopupRequest } from "./components/PopupAuthModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { StickerDrawer } from "./components/StickerDrawer";
 import { TitleBar } from "./components/TitleBar";
@@ -11,8 +12,9 @@ import { AppSettings, PlatformPreset, VelocSticker } from "./types";
 
 interface UiState {
   stickerDrawerOpen: boolean;
-  overlayMode: "none" | "add" | "settings" | "lock";
+  overlayMode: "none" | "add" | "settings" | "lock" | "popup";
   toast: string | null;
+  pendingPopup: PopupRequest | null;
 }
 
 interface SyncSnapshot {
@@ -114,6 +116,11 @@ export default function App() {
               invoke("reload_account", { accountId: activeAccount.id });
             }
           }}
+          onOpenBrowserPopup={() => {
+            if (activeAccount) {
+              invoke("request_account_browser_popup", { accountId: activeAccount.id });
+            }
+          }}
           onLockApp={() =>
             invoke("set_ui_state", {
               overlayMode: settings.hasPin ? "lock" : "settings",
@@ -212,6 +219,23 @@ export default function App() {
             await invoke("remove_pin", { currentPin });
           }}
           onQuitApp={() => invoke("quit_app")}
+        />
+      )}
+
+      {ui.overlayMode === "popup" && ui.pendingPopup && (
+        <PopupAuthModal
+          theme={settings.theme}
+          popup={ui.pendingPopup}
+          onOpenDefaultBrowser={() =>
+            invoke("open_in_default_browser", { url: ui.pendingPopup!.url })
+          }
+          onOpenInAppPopup={() =>
+            invoke("open_in_app_popup", {
+              accountId: ui.pendingPopup!.accountId,
+              url: ui.pendingPopup!.url,
+            })
+          }
+          onDismiss={() => invoke("dismiss_popup")}
         />
       )}
 

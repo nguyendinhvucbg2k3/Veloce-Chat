@@ -4,7 +4,10 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl};
+use tauri::{
+    webview::NewWindowResponse, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager,
+    WebviewBuilder, WebviewUrl,
+};
 use tauri_plugin_notification::NotificationExt;
 use url::Url;
 
@@ -16,10 +19,19 @@ const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PopupRequest {
+    pub account_id: String,
+    pub account_name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UiState {
     pub sticker_drawer_open: bool,
-    pub overlay_mode: String, // "none" | "add" | "settings" | "lock"
+    pub overlay_mode: String, // "none" | "add" | "settings" | "lock" | "popup"
     pub toast: Option<String>,
+    pub pending_popup: Option<PopupRequest>,
 }
 
 impl Default for UiState {
@@ -28,6 +40,7 @@ impl Default for UiState {
             sticker_drawer_open: false,
             overlay_mode: "none".into(),
             toast: None,
+            pending_popup: None,
         }
     }
 }
@@ -269,10 +282,39 @@ fn create_account_webview(
     let account_id_for_title = account.id.clone();
     let account_name_for_title = account.name.clone();
 
+    let app_handle_for_popup = app.clone();
+    let account_id_for_popup = account.id.clone();
+    let account_name_for_popup = account.name.clone();
+
     let builder = WebviewBuilder::new(label, WebviewUrl::External(parsed_url))
         .data_directory(profile_dir)
         .user_agent(DESKTOP_USER_AGENT)
         .initialization_script(&init_script)
+        .on_new_window(move |popup_url, _features| {
+            let url_str = popup_url.to_string();
+            let app_clone = app_handle_for_popup.clone();
+            let acc_id = account_id_for_popup.clone();
+            let acc_name = account_name_for_popup.clone();
+
+            tauri::async_runtime::spawn(async move {
+                {
+                    let state = app_clone.state::<AppState>();
+                    let mut ui = state.ui.lock().unwrap();
+                    if ui.overlay_mode != "lock" {
+                        ui.pending_popup = Some(PopupRequest {
+                            account_id: acc_id,
+                            account_name: acc_name,
+                            url: url_str,
+                        });
+                        ui.overlay_mode = "popup".into();
+                    }
+                }
+                sync_all_layout(&app_clone);
+                broadcast_sync(&app_clone);
+            });
+
+            NewWindowResponse::Deny
+        })
         .on_document_title_changed(move |_webview, title| {
             let new_count = parse_unread_from_title(&title);
             let app_clone = app_handle_for_title.clone();
