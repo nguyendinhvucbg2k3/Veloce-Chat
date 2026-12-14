@@ -23,6 +23,7 @@ interface Props {
   globalMute: boolean;
   stickerDrawerOpen: boolean;
   hasPin: boolean;
+  totalUnread: number;
   lastDownloadName: string | null;
   onToggleTheme: () => void;
   onToggleMute: () => void;
@@ -39,6 +40,7 @@ export const TitleBar: React.FC<Props> = ({
   globalMute,
   stickerDrawerOpen,
   hasPin,
+  totalUnread,
   lastDownloadName,
   onToggleTheme,
   onToggleMute,
@@ -77,6 +79,14 @@ export const TitleBar: React.FC<Props> = ({
           <span className="font-display text-[11px] font-bold tracking-widest uppercase px-1.5 py-0.5 rounded bg-veloce-ocean/15 text-veloce-aero border border-veloce-ocean/30">
             CHAT
           </span>
+          {totalUnread > 0 && (
+            <span
+              title={`Tổng cộng ${totalUnread} tin nhắn chưa đọc trên tất cả tài khoản`}
+              className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-500 text-white shadow"
+            >
+              {totalUnread > 99 ? "99+" : totalUnread}
+            </span>
+          )}
         </div>
 
         {activeAccount && (

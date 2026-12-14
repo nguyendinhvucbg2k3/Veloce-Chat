@@ -89,6 +89,7 @@ export default function App() {
   const { settings, ui, unread } = snap;
   const activeAccount =
     settings.accounts.find((a) => a.id === settings.activeAccountId) || null;
+  const totalUnread = Object.values(unread).reduce((sum, n) => sum + (n || 0), 0);
   const isDark = settings.theme === "dark";
 
   if (VIEW_MODE === "bar") {
@@ -100,6 +101,7 @@ export default function App() {
           globalMute={settings.globalMute}
           stickerDrawerOpen={ui.stickerDrawerOpen}
           hasPin={settings.hasPin}
+          totalUnread={totalUnread}
           lastDownloadName={ui.lastDownload?.filename ?? null}
           onToggleTheme={() =>
             invoke("set_theme", {

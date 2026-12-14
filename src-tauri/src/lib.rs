@@ -1,3 +1,4 @@
+mod badge_icon;
 mod models;
 mod stickers;
 mod storage;

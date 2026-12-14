@@ -221,19 +221,28 @@ pub fn unique_download_path(dir: &Path, suggested_name: &str) -> PathBuf {
     candidate
 }
 
-/// Parses leading `(N)` unread count from standard Messenger/Zalo/Telegram/Instagram page titles.
+/// Parses unread count from standard Messenger/Zalo/Telegram/Instagram page titles,
+/// supporting `(3) Messenger`, `(99+) Telegram`, `[5] Zalo`, and `• 2` formats.
 pub fn parse_unread_from_title(title: &str) -> u32 {
     let trimmed = title.trim();
-    if let Some(rest) = trimmed.strip_prefix('(') {
-        if let Some(end_idx) = rest.find(')') {
-            let num_str = &rest[..end_idx];
-            let digits: String = num_str.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(n) = digits.parse::<u32>() {
-                return n;
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let Some(rest) = trimmed.strip_prefix(open) {
+            if let Some(end_idx) = rest.find(close) {
+                let num_str = &rest[..end_idx];
+                let digits: String = num_str.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(n) = digits.parse::<u32>() {
+                    return n;
+                }
             }
         }
     }
     0
+}
+
+pub fn refresh_total_unread_badge(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let total: u32 = state.unread_counts.lock().unwrap().values().copied().sum();
+    crate::badge_icon::update_app_unread_indicators(app, total);
 }
 
 fn get_logical_window_size(app: &AppHandle) -> Result<(f64, f64), String> {
@@ -565,6 +574,7 @@ fn create_account_webview(
                             unread: new_count,
                         },
                     );
+                    refresh_total_unread_badge(&app_clone);
                     broadcast_sync(&app_clone);
 
                     if new_count > prev_count {
@@ -628,6 +638,7 @@ pub fn remove_account_webview(app: &AppHandle, account_id: &str, clear_data: boo
 
     state.created_webviews.lock().unwrap().retain(|l| l != &lbl);
     state.unread_counts.lock().unwrap().remove(account_id);
+    refresh_total_unread_badge(app);
 
     if clear_data {
         if let Ok(app_dir) = app.path().app_data_dir() {
