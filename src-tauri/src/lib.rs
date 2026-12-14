@@ -16,9 +16,9 @@ use tauri::{
 };
 use url::Url;
 use webview_manager::{
-    apply_theme_to_all_webviews, broadcast_sync, ensure_and_show_account, remove_account_webview,
-    sync_all_layout, webview_label, AppState, PopupRequest, SyncSnapshot, DRAWER_WIDTH,
-    SIDEBAR_WIDTH, TITLEBAR_HEIGHT,
+    apply_theme_to_all_webviews, broadcast_sync, ensure_and_show_account,
+    refresh_total_unread_badge, remove_account_webview, sync_all_layout, webview_label, AppState,
+    PopupRequest, SyncSnapshot, DRAWER_WIDTH, SIDEBAR_WIDTH, TITLEBAR_HEIGHT,
 };
 
 #[tauri::command]
@@ -527,6 +527,7 @@ pub fn run() {
                             let _ = w.unminimize();
                             let _ = w.set_focus();
                             sync_all_layout(app);
+                            refresh_total_unread_badge(app);
                         }
                     }
                     "lock" => {
@@ -570,6 +571,7 @@ pub fn run() {
                             let _ = w.unminimize();
                             let _ = w.set_focus();
                             sync_all_layout(app);
+                            refresh_total_unread_badge(app);
                         }
                     }
                 });

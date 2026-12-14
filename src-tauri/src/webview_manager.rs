@@ -221,19 +221,32 @@ pub fn unique_download_path(dir: &Path, suggested_name: &str) -> PathBuf {
     candidate
 }
 
-/// Parses unread count from standard Messenger/Zalo/Telegram/Instagram page titles,
-/// supporting `(3) Messenger`, `(99+) Telegram`, `[5] Zalo`, and `• 2` formats.
+/// Parses unread count from Messenger/Meta Business/Instagram/Zalo/Telegram page titles.
+/// Supports leading or trailing `(3)`, `(99+)`, `[5]` while ignoring 4-digit years like `(2026)`.
 pub fn parse_unread_from_title(title: &str) -> u32 {
-    let trimmed = title.trim();
-    for (open, close) in [('(', ')'), ('[', ']')] {
-        if let Some(rest) = trimmed.strip_prefix(open) {
-            if let Some(end_idx) = rest.find(close) {
-                let num_str = &rest[..end_idx];
-                let digits: String = num_str.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if let Ok(n) = digits.parse::<u32>() {
-                    return n;
+    let bytes = title.as_bytes();
+    for (open, close) in [(b'(', b')'), (b'[', b']')] {
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == open {
+                if let Some(rel_end) = bytes[i + 1..].iter().position(|&b| b == close) {
+                    let inside = title[i + 1..i + 1 + rel_end].trim();
+                    let trimmed_plus = inside.strip_suffix('+').unwrap_or(inside);
+                    if !trimmed_plus.is_empty()
+                        && trimmed_plus.len() <= 3
+                        && trimmed_plus.chars().all(|c| c.is_ascii_digit())
+                    {
+                        if let Ok(n) = trimmed_plus.parse::<u32>() {
+                            if n > 0 {
+                                return n;
+                            }
+                        }
+                    }
+                    i = i + 1 + rel_end + 1;
+                    continue;
                 }
             }
+            i += 1;
         }
     }
     0
@@ -660,6 +673,9 @@ mod tests {
         assert_eq!(parse_unread_from_title("(12) Zalo"), 12);
         assert_eq!(parse_unread_from_title("(1) Chats • Instagram"), 1);
         assert_eq!(parse_unread_from_title("(99+) Telegram"), 99);
+        assert_eq!(parse_unread_from_title("Meta Business Suite (7)"), 7);
+        assert_eq!(parse_unread_from_title("[5] Zalo OA"), 5);
+        assert_eq!(parse_unread_from_title("Veloce Event (2026)"), 0);
         assert_eq!(parse_unread_from_title("Messenger"), 0);
         assert_eq!(parse_unread_from_title(""), 0);
     }
