@@ -10,11 +10,18 @@ import { StickerDrawer } from "./components/StickerDrawer";
 import { TitleBar } from "./components/TitleBar";
 import { AppSettings, PlatformPreset, VelocSticker } from "./types";
 
+interface DownloadNotice {
+  filename: string;
+  path: string;
+  success: boolean;
+}
+
 interface UiState {
   stickerDrawerOpen: boolean;
   overlayMode: "none" | "add" | "settings" | "lock" | "popup";
   toast: string | null;
   pendingPopup: PopupRequest | null;
+  lastDownload: DownloadNotice | null;
 }
 
 interface SyncSnapshot {
@@ -93,6 +100,7 @@ export default function App() {
           globalMute={settings.globalMute}
           stickerDrawerOpen={ui.stickerDrawerOpen}
           hasPin={settings.hasPin}
+          lastDownloadName={ui.lastDownload?.filename ?? null}
           onToggleTheme={() =>
             invoke("set_theme", {
               theme: settings.theme === "dark" ? "light" : "dark",
@@ -121,6 +129,7 @@ export default function App() {
               invoke("request_account_browser_popup", { accountId: activeAccount.id });
             }
           }}
+          onOpenDownloads={() => invoke("open_downloads_folder")}
           onLockApp={() =>
             invoke("set_ui_state", {
               overlayMode: settings.hasPin ? "lock" : "settings",

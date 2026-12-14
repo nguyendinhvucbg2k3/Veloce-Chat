@@ -1,12 +1,13 @@
-use crate::models::{AccountConfig, AppSettings, PublicAppSettings, UnreadPayload};
+use crate::models::{AccountConfig, AppSettings, PlatformKind, PublicAppSettings, UnreadPayload};
 use crate::theme_inject::build_injection_script;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{
-    webview::NewWindowResponse, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager,
-    WebviewBuilder, WebviewUrl,
+    webview::{DownloadEvent, NewWindowResponse},
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl,
 };
 use tauri_plugin_notification::NotificationExt;
 use url::Url;
@@ -23,6 +24,15 @@ pub struct PopupRequest {
     pub account_id: String,
     pub account_name: String,
     pub url: String,
+    pub is_external: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadNotice {
+    pub filename: String,
+    pub path: String,
+    pub success: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -32,6 +42,7 @@ pub struct UiState {
     pub overlay_mode: String, // "none" | "add" | "settings" | "lock" | "popup"
     pub toast: Option<String>,
     pub pending_popup: Option<PopupRequest>,
+    pub last_download: Option<DownloadNotice>,
 }
 
 impl Default for UiState {
@@ -41,6 +52,7 @@ impl Default for UiState {
             overlay_mode: "none".into(),
             toast: None,
             pending_popup: None,
+            last_download: None,
         }
     }
 }
@@ -96,6 +108,117 @@ pub fn broadcast_sync(app: &AppHandle) {
 
 pub fn webview_label(account_id: &str) -> String {
     format!("chat-{account_id}")
+}
+
+/// Unwraps Meta outbound link shims (l.messenger.com, l.facebook.com, l.instagram.com)
+/// so the user sees the real target URL instead of a redirect wrapper.
+pub fn unwrap_outbound_url(url: &Url) -> String {
+    if let Some(host) = url.host_str() {
+        let h = host.to_ascii_lowercase();
+        if h == "l.messenger.com"
+            || h == "l.facebook.com"
+            || h == "lm.facebook.com"
+            || h == "l.instagram.com"
+        {
+            for (k, v) in url.query_pairs() {
+                if k == "u" && (v.starts_with("http://") || v.starts_with("https://")) {
+                    return v.into_owned();
+                }
+            }
+        }
+    }
+    url.to_string()
+}
+
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+/// Returns true if `url` belongs to the platform's own ecosystem (including auth/CDN domains).
+/// Outbound links (including Meta link shims `l.messenger.com`, `l.facebook.com`, `l.instagram.com`)
+/// return false so Veloce Chat prompts the user before opening in the default browser.
+pub fn is_internal_platform_url(platform: &PlatformKind, url: &Url) -> bool {
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return true; // Allow about:, blob:, data:, etc.
+    }
+
+    let Some(raw_host) = url.host_str() else {
+        return true;
+    };
+    let host = raw_host.to_ascii_lowercase();
+
+    // Always treat Meta outbound shims as external links
+    if host == "l.messenger.com"
+        || host == "l.facebook.com"
+        || host == "lm.facebook.com"
+        || host == "l.instagram.com"
+    {
+        return false;
+    }
+
+    match platform {
+        PlatformKind::Messenger | PlatformKind::MetaBusiness | PlatformKind::Instagram => {
+            host_matches(&host, "messenger.com")
+                || host_matches(&host, "facebook.com")
+                || host_matches(&host, "fb.com")
+                || host_matches(&host, "fbcdn.net")
+                || host_matches(&host, "instagram.com")
+                || host_matches(&host, "cdninstagram.com")
+                || host_matches(&host, "meta.com")
+                || host_matches(&host, "fbsbx.com")
+        }
+        PlatformKind::Zalo | PlatformKind::ZaloOa => {
+            host_matches(&host, "zalo.me")
+                || host_matches(&host, "zaloapp.com")
+                || host_matches(&host, "zdn.vn")
+                || host_matches(&host, "zadn.vn")
+                || host_matches(&host, "zing.vn")
+        }
+        PlatformKind::Telegram => {
+            host_matches(&host, "telegram.org") || host_matches(&host, "t.me")
+        }
+    }
+}
+
+/// Generates a non-colliding file path inside `dir` (e.g. `photo.png` -> `photo (1).png`).
+pub fn unique_download_path(dir: &Path, suggested_name: &str) -> PathBuf {
+    let sanitized: String = suggested_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect();
+    let clean_name = if sanitized.trim().is_empty() {
+        "veloce-download".to_string()
+    } else {
+        sanitized.trim().to_string()
+    };
+
+    let candidate = dir.join(&clean_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let path_obj = Path::new(&clean_name);
+    let stem = path_obj
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("veloce-download");
+    let ext = path_obj.extension().and_then(|e| e.to_str());
+
+    for i in 1..=999 {
+        let next_name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} ({i}).{e}"),
+            _ => format!("{stem} ({i})"),
+        };
+        let next_path = dir.join(next_name);
+        if !next_path.exists() {
+            return next_path;
+        }
+    }
+    candidate
 }
 
 /// Parses leading `(N)` unread count from standard Messenger/Zalo/Telegram/Instagram page titles.
@@ -285,13 +408,55 @@ fn create_account_webview(
     let app_handle_for_popup = app.clone();
     let account_id_for_popup = account.id.clone();
     let account_name_for_popup = account.name.clone();
+    let platform_for_popup = account.platform.clone();
+
+    let app_handle_for_nav = app.clone();
+    let account_id_for_nav = account.id.clone();
+    let account_name_for_nav = account.name.clone();
+    let platform_for_nav = account.platform.clone();
+
+    let app_handle_for_dl = app.clone();
+    let account_name_for_dl = account.name.clone();
 
     let builder = WebviewBuilder::new(label, WebviewUrl::External(parsed_url))
         .data_directory(profile_dir)
         .user_agent(DESKTOP_USER_AGENT)
+        // Disable Tauri native drag-drop interception so HTML5 drag-and-drop of images/files
+        // from Windows Explorer works smoothly inside Messenger, Instagram, Zalo & Telegram.
+        .disable_drag_drop_handler()
         .initialization_script(&init_script)
+        .on_navigation(move |nav_url| {
+            if is_internal_platform_url(&platform_for_nav, &nav_url) {
+                return true;
+            }
+            let target_url = unwrap_outbound_url(&nav_url);
+            let app_clone = app_handle_for_nav.clone();
+            let acc_id = account_id_for_nav.clone();
+            let acc_name = account_name_for_nav.clone();
+
+            tauri::async_runtime::spawn(async move {
+                {
+                    let state = app_clone.state::<AppState>();
+                    let mut ui = state.ui.lock().unwrap();
+                    if ui.overlay_mode != "lock" {
+                        ui.pending_popup = Some(PopupRequest {
+                            account_id: acc_id,
+                            account_name: acc_name,
+                            url: target_url,
+                            is_external: true,
+                        });
+                        ui.overlay_mode = "popup".into();
+                    }
+                }
+                sync_all_layout(&app_clone);
+                broadcast_sync(&app_clone);
+            });
+
+            false
+        })
         .on_new_window(move |popup_url, _features| {
-            let url_str = popup_url.to_string();
+            let is_ext = !is_internal_platform_url(&platform_for_popup, &popup_url);
+            let url_str = unwrap_outbound_url(&popup_url);
             let app_clone = app_handle_for_popup.clone();
             let acc_id = account_id_for_popup.clone();
             let acc_name = account_name_for_popup.clone();
@@ -305,6 +470,7 @@ fn create_account_webview(
                             account_id: acc_id,
                             account_name: acc_name,
                             url: url_str,
+                            is_external: is_ext,
                         });
                         ui.overlay_mode = "popup".into();
                     }
@@ -314,6 +480,67 @@ fn create_account_webview(
             });
 
             NewWindowResponse::Deny
+        })
+        .on_download(move |_webview, event| {
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    if let Ok(dl_dir) = app_handle_for_dl.path().download_dir() {
+                        let _ = fs::create_dir_all(&dl_dir);
+                        let suggested = destination
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                url.path_segments()
+                                    .and_then(|mut segs| segs.next_back())
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| s.to_string())
+                            })
+                            .unwrap_or_else(|| "veloce-file".to_string());
+                        *destination = unique_download_path(&dl_dir, &suggested);
+                    }
+                    true
+                }
+                DownloadEvent::Finished {
+                    url: _,
+                    path,
+                    success,
+                } => {
+                    let app_clone = app_handle_for_dl.clone();
+                    let acc_name = account_name_for_dl.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(file_path) = path {
+                            let filename = file_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("Tệp tin")
+                                .to_string();
+                            let path_str = file_path.to_string_lossy().to_string();
+                            {
+                                let state = app_clone.state::<AppState>();
+                                let mut ui = state.ui.lock().unwrap();
+                                ui.last_download = Some(DownloadNotice {
+                                    filename: filename.clone(),
+                                    path: path_str,
+                                    success,
+                                });
+                            }
+                            broadcast_sync(&app_clone);
+
+                            if success {
+                                let _ = app_clone
+                                    .notification()
+                                    .builder()
+                                    .title(format!("Tải xuống hoàn tất • {acc_name}"))
+                                    .body(format!("Đã lưu \"{filename}\" vào thư mục Downloads"))
+                                    .show();
+                            }
+                        }
+                    });
+                    true
+                }
+                _ => true,
+            }
         })
         .on_document_title_changed(move |_webview, title| {
             let new_count = parse_unread_from_title(&title);
@@ -424,5 +651,29 @@ mod tests {
         assert_eq!(parse_unread_from_title("(99+) Telegram"), 99);
         assert_eq!(parse_unread_from_title("Messenger"), 0);
         assert_eq!(parse_unread_from_title(""), 0);
+    }
+
+    #[test]
+    fn detects_external_links_and_unwraps_meta_shims() {
+        let msg_internal = Url::parse("https://www.messenger.com/t/12345").unwrap();
+        assert!(is_internal_platform_url(&PlatformKind::Messenger, &msg_internal));
+
+        let fb_auth = Url::parse("https://www.facebook.com/login.php").unwrap();
+        assert!(is_internal_platform_url(&PlatformKind::MetaBusiness, &fb_auth));
+
+        let meta_shim = Url::parse("https://l.messenger.com/l.php?u=https%3A%2F%2Fyoutube.com%2Fwatch%3Fv%3Dabc&h=xyz").unwrap();
+        assert!(!is_internal_platform_url(&PlatformKind::Messenger, &meta_shim));
+        assert_eq!(unwrap_outbound_url(&meta_shim), "https://youtube.com/watch?v=abc");
+
+        let external = Url::parse("https://github.com/veloce").unwrap();
+        assert!(!is_internal_platform_url(&PlatformKind::Zalo, &external));
+        assert!(!is_internal_platform_url(&PlatformKind::Telegram, &external));
+    }
+
+    #[test]
+    fn sanitizes_download_filenames() {
+        let dir = PathBuf::from("C:\\NonExistentTestDirForUnitTest");
+        let p = unique_download_path(&dir, "bao:cao/2026*.pdf");
+        assert_eq!(p.file_name().unwrap().to_str().unwrap(), "bao_cao_2026_.pdf");
     }
 }

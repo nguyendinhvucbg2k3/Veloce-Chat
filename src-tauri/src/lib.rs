@@ -379,6 +379,7 @@ async fn request_account_browser_popup(app: AppHandle, account_id: String) -> Re
             account_id: acc.id,
             account_name: acc.name,
             url: acc.url,
+            is_external: false,
         });
         ui.overlay_mode = "popup".into();
     }
@@ -399,6 +400,40 @@ async fn dismiss_popup(app: AppHandle) {
     }
     sync_all_layout(&app);
     broadcast_sync(&app);
+}
+
+#[tauri::command]
+async fn open_downloads_folder(app: AppHandle) -> Result<(), String> {
+    let last_path = {
+        let state = app.state::<AppState>();
+        let mut ui = state.ui.lock().unwrap();
+        let p = ui.last_download.as_ref().map(|d| d.path.clone());
+        ui.last_download = None;
+        p
+    };
+    broadcast_sync(&app);
+
+    #[cfg(windows)]
+    {
+        if let Some(ref file_path) = last_path {
+            if std::path::Path::new(file_path).exists() {
+                std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{file_path}"))
+                    .spawn()
+                    .map_err(|e| format!("Không mở được thư mục tải xuống: {e}"))?;
+                return Ok(());
+            }
+        }
+        let dl_dir = app
+            .path()
+            .download_dir()
+            .map_err(|e| format!("Không tìm thấy thư mục Downloads: {e}"))?;
+        std::process::Command::new("explorer.exe")
+            .arg(dl_dir)
+            .spawn()
+            .map_err(|e| format!("Không mở được thư mục Downloads: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -585,6 +620,7 @@ pub fn run() {
             open_in_app_popup,
             request_account_browser_popup,
             dismiss_popup,
+            open_downloads_folder,
             quit_app,
         ])
         .run(tauri::generate_context!())

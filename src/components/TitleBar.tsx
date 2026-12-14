@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Bell,
   BellOff,
+  Download,
   ExternalLink,
   Lock,
   Minus,
@@ -22,11 +23,13 @@ interface Props {
   globalMute: boolean;
   stickerDrawerOpen: boolean;
   hasPin: boolean;
+  lastDownloadName: string | null;
   onToggleTheme: () => void;
   onToggleMute: () => void;
   onToggleStickerDrawer: () => void;
   onReloadActive: () => void;
   onOpenBrowserPopup: () => void;
+  onOpenDownloads: () => void;
   onLockApp: () => void;
 }
 
@@ -36,11 +39,13 @@ export const TitleBar: React.FC<Props> = ({
   globalMute,
   stickerDrawerOpen,
   hasPin,
+  lastDownloadName,
   onToggleTheme,
   onToggleMute,
   onToggleStickerDrawer,
   onReloadActive,
   onOpenBrowserPopup,
+  onOpenDownloads,
   onLockApp,
 }) => {
   const appWindow = getCurrentWindow();
@@ -115,6 +120,27 @@ export const TitleBar: React.FC<Props> = ({
 
       {/* Right: Veloce Quick Actions + Windows Controls */}
       <div className="flex items-center gap-1">
+        <button
+          onClick={onOpenDownloads}
+          title={
+            lastDownloadName
+              ? `Vừa tải xong: ${lastDownloadName} — Bấm để mở thư mục Downloads`
+              : "Mở thư mục Tải xuống (Downloads)"
+          }
+          className={`relative p-1.5 rounded-lg transition-colors ${
+            lastDownloadName
+              ? "text-veloce-aero bg-veloce-ocean/15 hover:bg-veloce-ocean/25"
+              : theme === "dark"
+              ? "text-veloce-chrome hover:bg-veloce-steel hover:text-veloce-aero"
+              : "text-veloce-deep hover:bg-veloce-lightCanvas hover:text-veloce-ocean"
+          }`}
+        >
+          <Download size={15} />
+          {lastDownloadName && (
+            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-veloce-aero shadow-glow-aero" />
+          )}
+        </button>
+
         <button
           onClick={onToggleStickerDrawer}
           title="Kho Sticker VELOC (Ctrl+Shift+S)"
