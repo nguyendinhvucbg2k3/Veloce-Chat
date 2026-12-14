@@ -1,0 +1,52 @@
+name: Release Veloce Chat (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and publish NSIS installer to GitHub Releases
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Veloce Chat ${{ github.ref_name }}"
+          releaseBody: |
+            ## Veloce Chat ${{ github.ref_name }} (Windows x64)
+
+            Ứng dụng nhắn tin hợp nhất **Messenger · Fanpage/IG Business · Instagram · Zalo · Zalo OA · Telegram** với nhận diện thương hiệu **Veloce** (Rust + Tauri v2).
+
+            ### Tính năng nổi bật
+            - Đa tài khoản cô lập 100% session (an toàn tuyệt đối, không lo checkpoint)
+            - Kéo thả hình ảnh / tệp tin trực tiếp, tải xuống thông minh vào `Downloads`
+            - Popup xác nhận mở liên kết bên ngoài & đăng nhập Meta bằng trình duyệt mặc định
+            - Kho 9 Sticker Mascot **VELOC** (1 click copy PNG dán vào mọi khung chat)
+            - Khóa ứng dụng bằng mã PIN (`Ctrl+L`), ẩn khay hệ thống (System Tray), Dark / Light Mode
+
+            ### Cài đặt
+            Tải file **`Veloce Chat_1.0.0_x64-setup.exe`** bên dưới và chạy trực tiếp (không cần quyền Administrator).
+          releaseDraft: false
+          prerelease: false
