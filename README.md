@@ -2,7 +2,7 @@
 
 Ứng dụng nhắn tin hợp nhất cho **Windows** được xây dựng bằng **Rust + Tauri v2**, kết hợp bố cục trực quan kiểu Messenger với bộ nhận diện thương hiệu **Veloce** (Dark Mode Primary & Light Mode).
 
-> **[⬇️ Tải bộ cài đặt Windows mới nhất (Releases)](https://github.com/nguyendinhvucbg2k3/Veloce-Chat/releases/latest)**
+> **[⬇️ Tải trực tiếp bộ cài Windows `Veloce-Chat-1.0.0-x64-setup.exe` (5.43 MB)](https://github.com/nguyendinhvucbg2k3/Veloce-Chat/raw/main/releases/Veloce-Chat-1.0.0-x64-setup.exe)** · **[📦 Xem trang GitHub Releases](https://github.com/nguyendinhvucbg2k3/Veloce-Chat/releases)**
 
 ---
 
